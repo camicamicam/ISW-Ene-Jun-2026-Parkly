@@ -1195,3 +1195,89 @@ BEGIN
     COMMIT;
 END;
 /
+
+--CREAR FOLIO Y CLAVE PARA CONSTANCIA
+CREATE OR REPLACE PROCEDURE generar_folio_constancia (
+    p_id_inscripcion IN  constancia.id_inscripcion%TYPE,
+    p_tipo_formato   IN  constancia.tipo_formato%TYPE DEFAULT 'PDF_OFICIAL',
+    p_url_descarga   IN  constancia.url_descarga%TYPE DEFAULT NULL,
+    p_folio_numero   OUT constancia.folio_numero%TYPE,
+    p_folio          OUT VARCHAR2,
+    p_clave          OUT VARCHAR2
+) IS
+    v_anio_curso         curso.anio%TYPE;
+    v_periodo            curso.periodo%TYPE;
+    v_total_horas        curso.total_horas%TYPE;
+    v_horas_completadas  inscripcion.horas_completadas%TYPE;
+    v_fecha_gen          constancia.fecha_generacion%TYPE;
+BEGIN
+    -- Horas y datos de inscripcion.
+    SELECT i.horas_completadas, c.total_horas, c.anio, c.periodo
+    INTO v_horas_completadas, v_total_horas, v_anio_curso, v_periodo
+    FROM inscripcion i
+    JOIN curso c ON i.id_curso = c.id_curso
+    WHERE i.id_inscripcion = p_id_inscripcion;
+
+    IF NVL(v_horas_completadas, 0) < v_total_horas THEN
+        RAISE_APPLICATION_ERROR(
+            -20040,
+            'Error: Horas insuficientes para generar constancia (' ||
+            NVL(v_horas_completadas, 0) || ' de ' || v_total_horas || ' horas).'
+        );
+    END IF;
+
+    -- Insertar la constancia, recuperar folio y fecha
+    BEGIN
+        SELECT folio_numero, fecha_generacion
+        INTO p_folio_numero, v_fecha_gen
+        FROM constancia
+        WHERE id_inscripcion = p_id_inscripcion;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            BEGIN
+                INSERT INTO constancia (
+                    id_inscripcion,
+                    tipo_formato,
+                    url_descarga
+                ) VALUES (
+                    p_id_inscripcion,
+                    p_tipo_formato,
+                    p_url_descarga
+                )
+                RETURNING folio_numero, fecha_generacion
+                INTO p_folio_numero, v_fecha_gen;
+            EXCEPTION
+                -- Dos peticiones al mismo tiempo
+                WHEN DUP_VAL_ON_INDEX THEN
+                    SELECT folio_numero, fecha_generacion
+                    INTO p_folio_numero, v_fecha_gen
+                    FROM constancia
+                    WHERE id_inscripcion = p_id_inscripcion;
+            END;
+    END;
+
+    -- Folio (TECNM-NUMERO-MES-AÑO) Clave (D-AÑO-PERIODO-NUMERO)
+    p_folio := 'TECNM-' || p_folio_numero || '-' ||
+               TO_CHAR(v_fecha_gen, 'MM') || '-' ||
+               TO_CHAR(v_fecha_gen, 'YYYY');
+
+    p_clave := 'D-' || LPAD(v_anio_curso, 2, '0') || '-' ||
+               v_periodo || '-' ||
+               LPAD(p_folio_numero, 2, '0');
+
+    COMMIT;
+
+EXCEPTION
+    WHEN NO_DATA_FOUND THEN
+        ROLLBACK;
+        RAISE_APPLICATION_ERROR(-20041, 'Error: La inscripción solicitada no existe.');
+
+    WHEN OTHERS THEN
+        ROLLBACK;
+        IF SQLCODE BETWEEN -20999 AND -20000 THEN
+            RAISE;
+        ELSE
+            RAISE_APPLICATION_ERROR(-20043, 'Error crítico al generar constancia: ' || SQLERRM);
+        END IF;
+END;
+/

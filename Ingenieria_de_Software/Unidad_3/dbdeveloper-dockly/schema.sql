@@ -41,6 +41,7 @@ CREATE TABLE usuario (
 
     CONSTRAINT pk_usuario PRIMARY KEY (id_usuario),
     CONSTRAINT uq_usuario_numero UNIQUE (numero_empleado),
+    CONSTRAINT uk_usuario_correo UNIQUE (correo),
     CONSTRAINT chk_nivel_acceso CHECK (nivel_acceso IN (0,1)),
     CONSTRAINT chk_estado_usuario CHECK (estado_usuario IN (0, 1))
 );
